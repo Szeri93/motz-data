@@ -1,0 +1,84 @@
+name: Kafelki punktów (OSM)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 3 * *"   # 3. dnia miesiąca, 03:17 UTC
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  # Kraje z Geofabrik (ścieżki jak na download.geofabrik.de). Kolejne dopisuj spacją.
+  # Kreta jest w greece, San Marino w italy, Baleary w spain; Wyspy Kanaryjskie to osobny plik (africa/).
+  COUNTRIES: >-
+    europe/poland europe/czech-republic europe/slovakia europe/hungary europe/ukraine
+    europe/germany europe/austria europe/switzerland europe/liechtenstein
+    europe/italy europe/slovenia europe/croatia europe/bosnia-herzegovina europe/serbia europe/montenegro
+    europe/albania europe/greece europe/romania
+    europe/france europe/belgium europe/netherlands europe/luxembourg
+    europe/spain africa/canary-islands europe/portugal
+    europe/denmark europe/sweden europe/norway europe/finland europe/iceland
+    europe/lithuania europe/latvia europe/estonia
+    europe/united-kingdom europe/ireland-and-northern-ireland
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Narzędzia
+        run: sudo apt-get update && sudo apt-get install -y osmium-tool
+      - name: Pobierz i przetwórz kraj po kraju
+        run: |
+          set -eo pipefail
+          mkdir -p work site && cd work
+          for c in $COUNTRIES; do
+            n=$(basename $c)
+            echo "::group::$n"
+            # Geofabrik czasem nie odpowiada od razu: 5 prób
+            curl -sSfL --retry 5 --retry-delay 30 --retry-all-errors -o $n.pbf https://download.geofabrik.de/$c-latest.osm.pbf
+            ls -lh $n.pbf
+            # punkty po drodze
+            osmium tags-filter -o $n-f.pbf $n.pbf \
+              nwr/shop=supermarket,convenience,bakery \
+              nwr/amenity=fuel,drinking_water \
+              nwr/tourism=hotel,guest_house,hostel,motel,alpine_hut
+            # nawierzchnia: drogi polne/leśne i drogi oznaczone jako nieutwardzone (od razu do kafelków, bez dużych plików)
+            osmium tags-filter -o $n-h.pbf $n.pbf \
+              w/highway=track,path,bridleway \
+              w/surface=unpaved,gravel,fine_gravel,compacted,dirt,ground,earth,grass,sand,mud,pebblestone,rock,woodchips,grass_paver,unhewn_cobblestone,cobblestone
+            rm $n.pbf
+            osmium export $n-h.pbf -f geojsonseq -o - --geometry-types=linestring | python3 ../tools/build_surface.py ../site
+            rm $n-h.pbf
+            df -h . | tail -1
+            echo "::endgroup::"
+          done
+          # wspólne granice: osmium merge zapisuje ten sam obiekt OSM tylko raz
+          osmium merge -o all.pbf *-f.pbf
+          osmium export all.pbf -f geojsonseq -o all.geojsonseq --geometry-types=point,polygon -a type
+      - name: Kafelki
+        run: |
+          COUNTRIES="$COUNTRIES" python3 tools/build_tiles.py site < work/all.geojsonseq
+          cp README.md site/ 2>/dev/null || true
+          echo "motz · dane © OpenStreetMap contributors (ODbL)" > site/index.html
+          du -sh site site/t site/s; ls site/t | wc -l; ls site/s | wc -l
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
