@@ -1,0 +1,61 @@
+name: Kafelki punktów (OSM)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 3 * *"   # 3. dnia miesiąca, 03:17 UTC
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  # Kraje z Geofabrik (ścieżki jak na download.geofabrik.de). Kolejne dopisuj spacją.
+  COUNTRIES: "europe/poland europe/czech-republic europe/slovakia"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Narzędzia
+        run: sudo apt-get update && sudo apt-get install -y osmium-tool
+      - name: Pobierz, odfiltruj, połącz
+        run: |
+          mkdir -p work && cd work
+          for c in $COUNTRIES; do
+            n=$(basename $c)
+            curl -sSfL -o $n.pbf https://download.geofabrik.de/$c-latest.osm.pbf
+            osmium tags-filter -o $n-f.pbf $n.pbf \
+              nwr/shop=supermarket,convenience,bakery \
+              nwr/amenity=fuel,drinking_water \
+              nwr/tourism=hotel,guest_house,hostel,motel,alpine_hut
+            rm $n.pbf
+          done
+          osmium merge -o all.pbf *-f.pbf
+          osmium export all.pbf -f geojsonseq -o all.geojsonseq \
+            --geometry-types=point,polygon -a type
+      - name: Kafelki
+        run: |
+          COUNTRIES="$COUNTRIES" python3 tools/build_tiles.py site < work/all.geojsonseq
+          cp README.md site/ 2>/dev/null || true
+          echo "motz · dane © OpenStreetMap contributors (ODbL)" > site/index.html
+          du -sh site; ls site/t | wc -l
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
