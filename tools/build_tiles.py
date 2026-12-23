@@ -4,7 +4,7 @@
 Wejście (stdin): GeoJSON Sequence z `osmium export` (punkty i obrysy).
 Wyjście: site/t/<lat10>_<lon10>.csv — kafelek 0,1° × 0,1°, wiersze rozdzielone tabulatorem:
     lat  lon  typ  nazwa  godziny_otwarcia
-typ: S sklep, F stacja paliw, W woda pitna, N nocleg.
+typ: S sklep, F stacja paliw, W woda pitna, N nocleg, R restauracja/bar/kawiarnia, M miasto/miasteczko (5. kolumna = liczba mieszkańców).
 Kafelek większy niż LIMIT jest dzielony na 4 (plik zawiera wtedy tylko "#split", a dane są w <nazwa>_0..3.csv).
 Karoo przyjmuje najwyżej 100 KB odpowiedzi, stąd limit.
 """
@@ -17,8 +17,10 @@ def kind(t):
     a, s, tr = t.get("amenity"), t.get("shop"), t.get("tourism")
     if a == "fuel": return "F"
     if a == "drinking_water": return "W"
+    if a in ("restaurant", "fast_food", "cafe"): return "R"
+    if t.get("place") in ("city", "town"): return "M"
     if s in ("supermarket", "convenience", "bakery"): return "S"
-    if tr in ("hotel", "guest_house", "hostel", "motel", "alpine_hut"): return "N"
+    if tr in ("hotel", "guest_house", "hostel", "motel", "alpine_hut", "wilderness_hut", "apartment"): return "N"
     return None
 
 def centroid(g):
@@ -43,7 +45,8 @@ for line in sys.stdin:
     if not k or not f.get("geometry"): continue
     lat, lon = centroid(f["geometry"])
     name = clean(p.get("name") or p.get("brand"))
-    row = f"{lat:.5f}\t{lon:.5f}\t{k}\t{name}\t{clean(p.get('opening_hours'))}\n"
+    extra = clean(p.get("population")) if k == "M" else clean(p.get("opening_hours"))
+    row = f"{lat:.5f}\t{lon:.5f}\t{k}\t{name}\t{extra}\n"
     tiles[(math.floor(lat * 10), math.floor(lon * 10))].append((lat, lon, row)); n += 1
 
 os.makedirs(f"{OUT}/t", exist_ok=True)
