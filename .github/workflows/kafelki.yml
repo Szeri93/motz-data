@@ -49,8 +49,9 @@ jobs:
             # punkty po drodze
             osmium tags-filter -o $n-f.pbf $n.pbf \
               nwr/shop=supermarket,convenience,bakery \
-              nwr/amenity=fuel,drinking_water \
-              nwr/tourism=hotel,guest_house,hostel,motel,alpine_hut
+              nwr/amenity=fuel,drinking_water,restaurant,fast_food,cafe \
+              nwr/tourism=hotel,guest_house,hostel,motel,alpine_hut,wilderness_hut,apartment \
+              n/place=city,town
             # nawierzchnia: drogi polne/leśne i drogi oznaczone jako nieutwardzone (od razu do kafelków, bez dużych plików)
             osmium tags-filter -o $n-h.pbf $n.pbf \
               w/highway=track,path,bridleway \
